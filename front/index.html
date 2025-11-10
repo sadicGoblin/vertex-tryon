@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Virtual Try-On - Prueba</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 800px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .form-group {
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #555;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        input[type="file"] {
+            width: 100%;
+            padding: 12px;
+            border: 2px dashed #667eea;
+            border-radius: 10px;
+            background: #f8f9ff;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        input[type="file"]:hover {
+            border-color: #764ba2;
+            background: #f0f1ff;
+        }
+
+        select, input[type="number"] {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            background: white;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        select:focus, input[type="number"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .advanced-options {
+            background: #f8f9ff;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+        }
+
+        .advanced-options h3 {
+            color: #667eea;
+            font-size: 16px;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .param-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .param-info {
+            font-size: 12px;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-top: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .result-container {
+            margin-top: 30px;
+            text-align: center;
+        }
+
+        #result_image {
+            max-width: 100%;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            display: none;
+            margin-top: 20px;
+        }
+
+        #result_image.show {
+            display: block;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            margin-top: 20px;
+            color: #667eea;
+            font-weight: 600;
+            font-size: 18px;
+        }
+
+        .loading.show {
+            display: block;
+        }
+
+        .loading::after {
+            content: '...';
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+
+        @keyframes dots {
+            0%, 20% {
+                content: '.';
+            }
+            40% {
+                content: '..';
+            }
+            60%, 100% {
+                content: '...';
+            }
+        }
+
+        .error-message {
+            background: #fee;
+            border: 2px solid #fcc;
+            color: #c33;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            display: none;
+        }
+
+        .error-message.show {
+            display: block;
+        }
+
+        .success-message {
+            background: #efe;
+            border: 2px solid #cfc;
+            color: #3c3;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            display: none;
+        }
+
+        .success-message.show {
+            display: block;
+        }
+
+        .info-box {
+            background: #f0f1ff;
+            border-left: 4px solid #667eea;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 25px;
+            font-size: 14px;
+            color: #555;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎨 Prueba de Virtual Try-On</h1>
+        
+        <div class="info-box">
+            <strong>📋 Instrucciones:</strong> Sube una imagen de una persona y una imagen de una prenda (producto) 
+            para ver cómo se vería la prenda en la persona. El modelo de IA detectará automáticamente el tipo de prenda.
+        </div>
+
+        <form id="tryon_form">
+            <div class="form-group">
+                <label for="person_image">👤 Imagen de la Persona</label>
+                <input type="file" id="person_image" accept="image/*" required>
+            </div>
+
+            <div class="form-group">
+                <label for="garment_image">👕 Imagen de la Prenda (Producto)</label>
+                <input type="file" id="garment_image" accept="image/*" required>
+            </div>
+
+            <div class="advanced-options">
+                <h3>⚙️ Parámetros Opcionales</h3>
+                <div class="param-grid">
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="base_steps">Pasos de Sampling</label>
+                        <input type="number" id="base_steps" value="32" min="1" max="150">
+                        <div class="param-info">Mayor = mejor calidad (1-150)</div>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="sample_count">Cantidad de Imágenes</label>
+                        <input type="number" id="sample_count" value="1" min="1" max="4">
+                        <div class="param-info">Imágenes a generar (1-4)</div>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" id="generate_button">✨ Generar</button>
+        </form>
+
+        <div class="loading" id="loading_message">Generando imagen con IA</div>
+        <div class="error-message" id="error_message"></div>
+        <div class="success-message" id="success_message"></div>
+
+        <div class="result-container">
+            <img id="result_image" alt="Resultado de IA">
+        </div>
+    </div>
+
+    <script>
+        const form = document.getElementById('tryon_form');
+        const generateButton = document.getElementById('generate_button');
+        const loadingMessage = document.getElementById('loading_message');
+        const errorMessage = document.getElementById('error_message');
+        const successMessage = document.getElementById('success_message');
+        const resultImage = document.getElementById('result_image');
+
+        // URL del backend - ajusta si es necesario
+        const API_URL = 'http://localhost:8000/generar-tryon';
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+
+            // Obtener los archivos y valores del formulario
+            const personImageFile = document.getElementById('person_image').files[0];
+            const garmentImageFile = document.getElementById('garment_image').files[0];
+            const baseSteps = parseInt(document.getElementById('base_steps').value) || 32;
+            const sampleCount = parseInt(document.getElementById('sample_count').value) || 1;
+
+            // Validar que se hayan seleccionado archivos
+            if (!personImageFile || !garmentImageFile) {
+                showError('Por favor, sube ambas imágenes');
+                return;
+            }
+
+            // Validar parámetros
+            if (baseSteps < 1 || baseSteps > 150) {
+                showError('Los pasos de sampling deben estar entre 1 y 150');
+                return;
+            }
+
+            if (sampleCount < 1 || sampleCount > 4) {
+                showError('La cantidad de imágenes debe estar entre 1 y 4');
+                return;
+            }
+
+            // Ocultar mensajes previos
+            hideMessages();
+
+            // Crear FormData con los archivos y datos
+            const formData = new FormData();
+            formData.append('person_image', personImageFile);
+            formData.append('garment_image', garmentImageFile);
+            formData.append('base_steps', baseSteps);
+            formData.append('sample_count', sampleCount);
+
+            console.log('📤 Enviando request:');
+            console.log('  - Person image:', personImageFile.name);
+            console.log('  - Garment image:', garmentImageFile.name);
+            console.log('  - Base steps:', baseSteps);
+            console.log('  - Sample count:', sampleCount);
+
+            // Deshabilitar el botón y mostrar loading
+            generateButton.disabled = true;
+            loadingMessage.classList.add('show');
+
+            try {
+                // Realizar la solicitud POST al backend
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                console.log('📥 Respuesta recibida:', data);
+
+                if (data.success && data.generated_image) {
+                    // Determinar el MIME type
+                    const mimeType = data.images && data.images[0] ? data.images[0].mimeType : 'image/png';
+                    
+                    // Mostrar la imagen generada
+                    resultImage.src = `data:${mimeType};base64,${data.generated_image}`;
+                    resultImage.classList.add('show');
+                    
+                    const message = data.count > 1 
+                        ? `¡${data.count} imágenes generadas exitosamente! 🎉 (Mostrando la primera)`
+                        : '¡Imagen generada exitosamente! 🎉';
+                    showSuccess(message);
+                } else {
+                    // Mostrar error si la respuesta no fue exitosa
+                    console.error('❌ Error:', data);
+                    showError(data.error || data.message || 'Error al generar la imagen');
+                }
+
+            } catch (error) {
+                // Manejar errores de red o del servidor
+                console.error('Error:', error);
+                showError(`Error de conexión: ${error.message}. Verifica que el servidor esté corriendo en ${API_URL}`);
+            } finally {
+                // Rehabilitar el botón y ocultar loading
+                generateButton.disabled = false;
+                loadingMessage.classList.remove('show');
+            }
+        });
+
+        function showError(message) {
+            errorMessage.textContent = `❌ ${message}`;
+            errorMessage.classList.add('show');
+        }
+
+        function showSuccess(message) {
+            successMessage.textContent = `✅ ${message}`;
+            successMessage.classList.add('show');
+        }
+
+        function hideMessages() {
+            errorMessage.classList.remove('show');
+            successMessage.classList.remove('show');
+            resultImage.classList.remove('show');
+        }
+    </script>
+</body>
+</html>

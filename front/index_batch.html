@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Virtual Try-On - Modo Lote</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 40px 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            color: white;
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 3em;
+            text-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+        }
+
+        .subtitle {
+            text-align: center;
+            color: rgba(255, 255, 255, 0.9);
+            font-size: 1.2em;
+            margin-bottom: 40px;
+        }
+
+        .button-container {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        #btnLote {
+            background: white;
+            color: #667eea;
+            border: none;
+            padding: 20px 50px;
+            font-size: 1.5em;
+            font-weight: 700;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        #btnLote:hover:not(:disabled) {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.4);
+        }
+
+        #btnLote:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .loading-section {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            margin-bottom: 40px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            display: none;
+        }
+
+        .loading-section.show {
+            display: block;
+        }
+
+        .loading-message {
+            font-size: 1.5em;
+            color: #667eea;
+            font-weight: 600;
+            margin-bottom: 20px;
+        }
+
+        .loading-animation {
+            display: inline-block;
+            margin-left: 10px;
+        }
+
+        .loading-animation::after {
+            content: '...';
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+
+        @keyframes dots {
+            0%, 20% { content: '.'; }
+            40% { content: '..'; }
+            60%, 100% { content: '...'; }
+        }
+
+        .countdown {
+            font-size: 4em;
+            color: #764ba2;
+            font-weight: 700;
+            margin: 20px 0;
+            animation: pulse 1s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+
+        .fun-message {
+            font-size: 1.2em;
+            color: #555;
+            font-style: italic;
+            margin-top: 20px;
+        }
+
+        #galeria_resultados {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 30px;
+            margin-top: 40px;
+        }
+
+        .prenda-card {
+            background: white;
+            border-radius: 20px;
+            padding: 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            transition: all 0.4s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .prenda-card.loading {
+            opacity: 0.7;
+            pointer-events: none;
+        }
+
+        .prenda-card.ready {
+            cursor: pointer;
+            animation: readyPulse 1s ease-in-out;
+        }
+
+        .prenda-card.ready:hover {
+            transform: translateY(-10px) scale(1.05);
+            box-shadow: 0 20px 50px rgba(102, 126, 234, 0.4);
+        }
+
+        @keyframes readyPulse {
+            0%, 100% { box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); }
+            50% { box-shadow: 0 15px 40px rgba(102, 126, 234, 0.6); }
+        }
+
+        .prenda-title {
+            text-align: center;
+            color: #667eea;
+            font-weight: 700;
+            font-size: 1.2em;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+        }
+
+        .prenda-image-container {
+            position: relative;
+            width: 100%;
+            padding-bottom: 120%;
+            background: #f5f5f5;
+            border-radius: 15px;
+            overflow: hidden;
+        }
+
+        .prenda-image {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: opacity 0.5s ease;
+        }
+
+        .prenda-image.original {
+            filter: grayscale(50%) brightness(0.8);
+        }
+
+        .prenda-image.generated {
+            opacity: 0;
+        }
+
+        .prenda-card.ready .prenda-image.original {
+            opacity: 0;
+        }
+
+        .prenda-card.ready .prenda-image.generated {
+            opacity: 1;
+        }
+
+        .status-badge {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 0.9em;
+            z-index: 10;
+        }
+
+        .status-badge.processing {
+            background: #ffc107;
+            color: white;
+        }
+
+        .status-badge.ready {
+            background: #4caf50;
+            color: white;
+            animation: bounce 0.6s ease-in-out;
+        }
+
+        .status-badge.error {
+            background: #f44336;
+            color: white;
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        .spinner {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 60px;
+            height: 60px;
+            border: 5px solid rgba(102, 126, 234, 0.2);
+            border-top-color: #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            z-index: 5;
+        }
+
+        @keyframes spin {
+            to { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+
+        .error-message {
+            background: #fee;
+            border: 2px solid #fcc;
+            color: #c33;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            text-align: center;
+            display: none;
+        }
+
+        .error-message.show {
+            display: block;
+        }
+
+        .progress-bar-container {
+            width: 100%;
+            height: 10px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 5px;
+            overflow: hidden;
+            margin-top: 20px;
+        }
+
+        .progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            width: 0%;
+            transition: width 0.5s ease;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .modal.show {
+            display: flex;
+        }
+
+        .modal-content {
+            max-width: 90%;
+            max-height: 90%;
+            border-radius: 10px;
+        }
+
+        .modal-close {
+            position: absolute;
+            top: 20px;
+            right: 30px;
+            color: white;
+            font-size: 40px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>👕 Virtual Try-On</h1>
+        <p class="subtitle">¡Descubre cómo te ves con nuestras prendas!</p>
+
+        <div class="button-container">
+            <button id="btnLote">🎨 Ver cómo me veo con las poleras</button>
+        </div>
+
+        <div class="error-message" id="error_message"></div>
+
+        <div class="loading-section" id="loading_section">
+            <div class="loading-message">
+                ✨ Creando tus looks personalizados<span class="loading-animation"></span>
+            </div>
+            <div class="countdown" id="countdown"></div>
+            <div class="fun-message" id="fun_message">
+                🎨 Mientras esperas, mira las poleras que tenemos para ti...
+            </div>
+            <div class="progress-bar-container">
+                <div class="progress-bar" id="progress_bar"></div>
+            </div>
+        </div>
+
+        <div id="galeria_resultados"></div>
+    </div>
+
+    <!-- Modal para ver imagen en grande -->
+    <div class="modal" id="modal">
+        <span class="modal-close" onclick="closeModal()">&times;</span>
+        <img class="modal-content" id="modal_image">
+    </div>
+
+    <script>
+        const btnLote = document.getElementById('btnLote');
+        const loadingSection = document.getElementById('loading_section');
+        const galeriaResultados = document.getElementById('galeria_resultados');
+        const errorMessage = document.getElementById('error_message');
+        const countdown = document.getElementById('countdown');
+        const funMessage = document.getElementById('fun_message');
+        const progressBar = document.getElementById('progress_bar');
+        const modal = document.getElementById('modal');
+        const modalImage = document.getElementById('modal_image');
+
+        const API_URL = 'http://localhost:8000/generar-lote-estatico';
+        const GARMENT_IMAGES = {
+            'prenda_1.jpg': '/backend/assets/prenda_1.jpg',
+            'prenda_2.jpg': '/backend/assets/prenda_2.jpg',
+            'prenda_3.jpg': '/backend/assets/prenda_3.jpg',
+            'prenda_4.jpg': '/backend/assets/prenda_4.jpg',
+            'prenda_5.jpg': '/backend/assets/prenda_5.jpg'
+        };
+
+        const funMessages = [
+            "🌟 Preparando la magia...",
+            "🎨 Los diseñadores están trabajando...",
+            "✨ Ajustando los colores perfectos...",
+            "🔮 Creando tu look único...",
+            "🎭 Casi listo para el show..."
+        ];
+
+        let messageInterval;
+        let countdownInterval;
+
+        btnLote.addEventListener('click', async () => {
+            console.log('🚀 Iniciando procesamiento en lote...');
+            
+            // Deshabilitar botón
+            btnLote.disabled = true;
+            
+            // Ocultar errores previos
+            errorMessage.classList.remove('show');
+            
+            // Mostrar sección de loading
+            loadingSection.classList.add('show');
+            
+            // Crear las tarjetas de prendas con imágenes originales
+            createGarmentCards();
+            
+            // Iniciar contador regresivo desde 5
+            startCountdown(5);
+            
+            // Rotar mensajes divertidos
+            startFunMessages();
+            
+            try {
+                // Hacer la llamada al backend
+                console.log('📤 Llamando a:', API_URL);
+                const response = await fetch(API_URL, {
+                    method: 'GET'
+                });
+
+                const data = await response.json();
+                console.log('📥 Respuesta recibida:', data);
+
+                if (data.success && data.resultados) {
+                    // Detener animaciones
+                    stopAnimations();
+                    
+                    // Ocultar loading
+                    loadingSection.classList.remove('show');
+                    
+                    // Procesar resultados
+                    processResults(data.resultados);
+                    
+                    // Animar barra de progreso
+                    progressBar.style.width = '100%';
+                    
+                } else {
+                    showError(data.error || 'Error al procesar las prendas');
+                }
+
+            } catch (error) {
+                console.error('❌ Error:', error);
+                showError(`Error de conexión: ${error.message}`);
+            } finally {
+                btnLote.disabled = false;
+                stopAnimations();
+            }
+        });
+
+        function createGarmentCards() {
+            galeriaResultados.innerHTML = '';
+            
+            Object.keys(GARMENT_IMAGES).forEach((garmentName, index) => {
+                const card = document.createElement('div');
+                card.className = 'prenda-card loading';
+                card.id = `card_${garmentName}`;
+                
+                card.innerHTML = `
+                    <div class="status-badge processing">⏳ Procesando...</div>
+                    <h3 class="prenda-title">Polera ${index + 1}</h3>
+                    <div class="prenda-image-container">
+                        <img src="${GARMENT_IMAGES[garmentName]}" alt="${garmentName}" class="prenda-image original">
+                        <img src="" alt="Resultado" class="prenda-image generated" style="display: none;">
+                        <div class="spinner"></div>
+                    </div>
+                `;
+                
+                galeriaResultados.appendChild(card);
+            });
+        }
+
+        function processResults(resultados) {
+            let completedCount = 0;
+            
+            console.log('🎨 Procesando resultados:', resultados.length, 'prendas');
+            
+            resultados.forEach((resultado, index) => {
+                console.log(`\n📦 Procesando ${resultado.prenda}:`);
+                console.log('  - success:', resultado.success);
+                console.log('  - imagen_generada length:', resultado.imagen_generada ? resultado.imagen_generada.length : 0);
+                console.log('  - mimeType:', resultado.mimeType);
+                console.log('  - error:', resultado.error);
+                
+                const card = document.getElementById(`card_${resultado.prenda}`);
+                if (!card) {
+                    console.error(`❌ No se encontró card para ${resultado.prenda}`);
+                    return;
+                }
+                
+                const statusBadge = card.querySelector('.status-badge');
+                const generatedImg = card.querySelector('.prenda-image.generated');
+                const spinner = card.querySelector('.spinner');
+                
+                // Simular delay progresivo para efecto visual
+                setTimeout(() => {
+                    if (resultado.success && resultado.imagen_generada) {
+                        // Éxito
+                        console.log(`✅ Mostrando imagen para ${resultado.prenda}`);
+                        const mimeType = resultado.mimeType || 'image/png';
+                        generatedImg.src = `data:${mimeType};base64,${resultado.imagen_generada}`;
+                        generatedImg.style.display = 'block';
+                        
+                        card.classList.remove('loading');
+                        card.classList.add('ready');
+                        
+                        statusBadge.className = 'status-badge ready';
+                        statusBadge.textContent = '✅ ¡Listo!';
+                        
+                        spinner.style.display = 'none';
+                        
+                        // Añadir evento de click para modal
+                        card.onclick = () => openModal(generatedImg.src);
+                        
+                    } else {
+                        // Error
+                        console.error(`❌ Error en ${resultado.prenda}:`, resultado.error || 'Sin imagen generada');
+                        card.classList.remove('loading');
+                        statusBadge.className = 'status-badge error';
+                        statusBadge.textContent = resultado.error ? `❌ ${resultado.error.substring(0, 20)}...` : '❌ Error';
+                        spinner.style.display = 'none';
+                    }
+                    
+                    completedCount++;
+                    const progress = (completedCount / resultados.length) * 100;
+                    progressBar.style.width = `${progress}%`;
+                    
+                }, index * 500); // Delay de 500ms entre cada resultado
+            });
+        }
+
+        function startCountdown(seconds) {
+            let remaining = seconds;
+            countdown.textContent = remaining;
+            
+            countdownInterval = setInterval(() => {
+                remaining--;
+                if (remaining > 0) {
+                    countdown.textContent = remaining;
+                } else {
+                    countdown.textContent = '⏳';
+                    clearInterval(countdownInterval);
+                }
+            }, 1000);
+        }
+
+        function startFunMessages() {
+            let index = 0;
+            messageInterval = setInterval(() => {
+                index = (index + 1) % funMessages.length;
+                funMessage.textContent = funMessages[index];
+            }, 3000);
+        }
+
+        function stopAnimations() {
+            if (countdownInterval) clearInterval(countdownInterval);
+            if (messageInterval) clearInterval(messageInterval);
+        }
+
+        function showError(message) {
+            errorMessage.textContent = `❌ ${message}`;
+            errorMessage.classList.add('show');
+            loadingSection.classList.remove('show');
+            stopAnimations();
+        }
+
+        function openModal(imageSrc) {
+            modal.classList.add('show');
+            modalImage.src = imageSrc;
+        }
+
+        function closeModal() {
+            modal.classList.remove('show');
+        }
+
+        // Cerrar modal al hacer click fuera de la imagen
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                closeModal();
+            }
+        });
+    </script>
+</body>
+</html>
