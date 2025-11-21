@@ -12,6 +12,12 @@ import logging
 import asyncio
 from pathlib import Path
 from typing import Dict, Any
+import replicate
+import os
+from dotenv import load_dotenv
+
+# Cargar variables de entorno desde .env
+load_dotenv()
 
 # Configurar logging
 logging.basicConfig(level=logging.INFO)
@@ -28,14 +34,20 @@ LOCATION = "us-central1"  # Región del endpoint (ej: us-central1)
 
 # Este es el nombre del modelo pre-alojado por Google
 MODEL_NAME = "virtual-try-on-preview-08-04"
+
+# Replicate API Token para funcionalidad de superhéroes (cargado desde .env)
+REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN")
+if not REPLICATE_API_TOKEN:
+    logger.warning("⚠️ REPLICATE_API_TOKEN no encontrado en .env - Funcionalidad de superhéroes deshabilitada")
+else:
+    os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
+    logger.info("✅ REPLICATE_API_TOKEN cargado exitosamente")
 # ============================================
 
 app = FastAPI(title="Virtual Try-On API")
 
-# Montar directorio de assets como archivos estáticos
-assets_path = Path(__file__).parent / "assets"
-if assets_path.exists():
-    app.mount("/backend/assets", StaticFiles(directory=str(assets_path)), name="assets")
+# IMPORTANTE: Los archivos estáticos se montan DESPUÉS de definir las rutas
+# para evitar que interfieran con los endpoints
 
 # Configurar CORS para permitir peticiones desde el frontend local
 app.add_middleware(
@@ -43,6 +55,10 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "http://localhost:5500",      # Live Server
+        "http://127.0.0.1:5500",      # Live Server
+        "http://localhost:5501",      # Live Server alternativo
+        "http://127.0.0.1:5501",      # Live Server alternativo
         "file://",
         "*"  # En producción, especifica los orígenes exactos
     ],
@@ -51,10 +67,112 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Inicializar el cliente de Vertex AI
-prediction_service_client = PredictionServiceClient(
-    client_options={"api_endpoint": f"{LOCATION}-aiplatform.googleapis.com"}
-)
+# Cliente de Vertex AI (se inicializa de forma lazy)
+prediction_service_client = None
+
+def get_prediction_client(force_refresh: bool = False):
+    """
+    Obtiene el cliente de predicción, inicializándolo si es necesario.
+    Lazy loading para evitar errores al importar el módulo.
+    
+    Args:
+        force_refresh: Si True, fuerza la recreación del cliente (útil cuando expiran credenciales)
+    """
+    global prediction_service_client
+    if prediction_service_client is None or force_refresh:
+        if force_refresh:
+            logger.info("🔄 Renovando cliente de Vertex AI con credenciales actualizadas...")
+        prediction_service_client = PredictionServiceClient(
+            client_options={"api_endpoint": f"{LOCATION}-aiplatform.googleapis.com"}
+        )
+    return prediction_service_client
+
+
+def is_auth_error(error: Exception) -> bool:
+    """
+    Detecta si un error es relacionado con autenticación/credenciales.
+    
+    Args:
+        error: La excepción a verificar
+    
+    Returns:
+        True si es un error de autenticación
+    """
+    error_str = str(error).lower()
+    auth_keywords = [
+        'reauthentication',
+        'authentication',
+        'credentials',
+        'unauthenticated',
+        '401',
+        '403',
+        'permission denied',
+        'token',
+        'expired'
+    ]
+    return any(keyword in error_str for keyword in auth_keywords)
+
+
+def predict_with_retry(
+    endpoint: str,
+    instances: list,
+    parameters: dict,
+    max_retries: int = 2
+):
+    """
+    Realiza una predicción con retry automático en caso de error de autenticación.
+    
+    Args:
+        endpoint: El endpoint de Vertex AI
+        instances: Las instancias para la predicción
+        parameters: Los parámetros de la predicción
+        max_retries: Número máximo de reintentos (default: 2)
+    
+    Returns:
+        La respuesta de la predicción
+    
+    Raises:
+        Exception: Si falla después de todos los reintentos
+    """
+    last_error = None
+    
+    for attempt in range(max_retries + 1):
+        try:
+            # En el primer intento, usar el cliente existente
+            # En reintentos, forzar refresh del cliente
+            force_refresh = (attempt > 0)
+            client = get_prediction_client(force_refresh=force_refresh)
+            
+            if attempt > 0:
+                logger.warning(f"⚠️  Reintento {attempt}/{max_retries} después de error de autenticación")
+            
+            response = client.predict(
+                endpoint=endpoint,
+                instances=instances,
+                parameters=parameters
+            )
+            
+            if attempt > 0:
+                logger.info("✅ Reintento exitoso! Credenciales renovadas correctamente")
+            
+            return response
+            
+        except Exception as e:
+            last_error = e
+            
+            # Si es error de autenticación y aún hay reintentos, continuar
+            if is_auth_error(e) and attempt < max_retries:
+                logger.warning(f"🔐 Error de autenticación detectado: {str(e)[:100]}")
+                logger.info("🔄 Renovando credenciales y reintentando...")
+                continue
+            
+            # Si no es error de autenticación o ya no hay más reintentos, lanzar error
+            if attempt == max_retries:
+                logger.error(f"❌ Falló después de {max_retries + 1} intentos")
+            raise
+    
+    # Si llegamos aquí, lanzar el último error
+    raise last_error
 
 
 @app.get("/")
@@ -67,6 +185,15 @@ async def root():
         "model_name": MODEL_NAME,
         "status": "ready"
     }
+
+
+@app.get("/app")
+async def serve_app():
+    """Sirve la aplicación web de Virtual Try-On"""
+    front_path = Path(__file__).parent.parent / "front" / "index_batch.html"
+    if front_path.exists():
+        return FileResponse(front_path)
+    return {"error": "Frontend no encontrado"}
 
 
 @app.post("/generar-tryon")
@@ -177,9 +304,9 @@ async def generar_tryon(
         endpoint = f"projects/{PROJECT_ID}/locations/{LOCATION}/publishers/google/models/{MODEL_NAME}"
         logger.info(f"🎯 Endpoint: {endpoint}")
         
-        # Realizar la predicción
+        # Realizar la predicción con retry automático
         logger.info("⏳ Enviando request a Vertex AI...")
-        response = prediction_service_client.predict(
+        response = predict_with_retry(
             endpoint=endpoint,
             instances=instances,
             parameters=parameters
@@ -285,8 +412,8 @@ def call_vto_individual(
         # Endpoint de Vertex AI
         endpoint = f"projects/{PROJECT_ID}/locations/{LOCATION}/publishers/google/models/{MODEL_NAME}"
         
-        # Llamar a la API (síncrona/bloqueante)
-        response = prediction_service_client.predict(
+        # Llamar a la API con retry automático (síncrona/bloqueante)
+        response = predict_with_retry(
             endpoint=endpoint,
             instances=instances,
             parameters=parameters
@@ -352,6 +479,133 @@ def call_vto_individual(
         }
 
 
+@app.post("/generar-superhero")
+async def generar_superhero(request: dict):
+    """
+    Endpoint para generar una imagen de una persona con un superhéroe usando Replicate API.
+    Usa el modelo google/nano-banana que puede combinar tu imagen con elementos generados.
+    
+    Args:
+        request: JSON con person_image_base64 (imagen en Base64) y superhero (nombre del superhéroe)
+    
+    Returns:
+        JSON con la imagen generada en Base64
+    """
+    logger.info("="*60)
+    logger.info("🦸 GENERACIÓN DE FOTO CON SUPERHÉROE - Replicate API")
+    logger.info("="*60)
+    
+    try:
+        # Extraer datos del request
+        person_image_b64 = request.get("person_image_base64")
+        superhero = request.get("superhero")
+        
+        if not person_image_b64:
+            logger.error("❌ No se proporcionó person_image_base64")
+            return {
+                "success": False,
+                "error": "Se requiere person_image_base64 en el cuerpo de la solicitud"
+            }
+        
+        if not superhero:
+            logger.error("❌ No se proporcionó superhero")
+            return {
+                "success": False,
+                "error": "Se requiere superhero en el cuerpo de la solicitud"
+            }
+        
+        logger.info(f"🦸 Superhéroe seleccionado: {superhero}")
+        logger.info(f"📸 Imagen recibida (tamaño B64): {len(person_image_b64)}")
+        
+        # Prompts según el superhéroe seleccionado
+        # Optimizados para composición con la persona real
+        prompts = {
+            "spiderman": "Transform this person into a scene where they are posing next to Spider-Man. Spider-Man is in his iconic red and blue suit with web pattern. They are in New York City with skyscrapers in the background. Make it look like a real photo, professional quality, natural lighting. The person should maintain their appearance.",
+            "ironman": "Transform this person into a scene where they are posing next to Iron Man. Iron Man is in his red and gold Mark 50 armor with glowing arc reactor. Background is Stark Tower or futuristic city. Make it look like a real photo, cinematic lighting. The person should maintain their appearance.",
+            "batman": "Transform this person into a scene where they are posing next to Batman. Batman is in his black batsuit with cape and cowl. Background is Gotham City at night with bat-signal. Make it look like a real photo, dramatic dark lighting. The person should maintain their appearance.",
+            "wonderwoman": "Transform this person into a scene where they are posing next to Wonder Woman. Wonder Woman is in her iconic costume with red and gold armor, blue skirt, tiara and golden lasso. Background is ancient Greek architecture or mystical battlefield. Make it look like a real photo, epic lighting. The person should maintain their appearance."
+        }
+        
+        prompt = prompts.get(superhero, prompts["spiderman"])
+        logger.info(f"📝 Prompt: {prompt[:100]}...")
+        
+        # Convertir base64 a data URI para Replicate
+        data_uri = f"data:image/jpeg;base64,{person_image_b64}"
+        logger.info(f"🔄 Convirtiendo imagen a data URI...")
+        
+        # Llamar a Replicate API usando el modelo google/nano-banana
+        logger.info("⏳ Llamando a Replicate API (google/nano-banana)...")
+        
+        output = replicate.run(
+            "google/nano-banana",
+            input={
+                "prompt": prompt,
+                "image_input": [data_uri]
+            }
+        )
+        
+        logger.info("✅ Respuesta recibida de Replicate")
+        logger.info(f"📊 Output type: {type(output)}")
+        
+        # Replicate devuelve una URL o lista de URLs
+        if output:
+            # Si es una lista, tomar el primer elemento
+            if isinstance(output, list):
+                image_url = output[0] if output else None
+            else:
+                image_url = output
+            
+            if image_url:
+                logger.info(f"🖼️ URL de imagen generada: {str(image_url)[:100]}...")
+                
+                # Descargar la imagen y convertirla a base64
+                import requests
+                response = requests.get(str(image_url))
+                
+                if response.status_code == 200:
+                    generated_image_b64 = base64.b64encode(response.content).decode('utf-8')
+                    
+                    logger.info(f"🎉 Imagen generada exitosamente ({len(generated_image_b64)} bytes)")
+                    logger.info("="*60)
+                    
+                    return {
+                        "success": True,
+                        "generated_image": generated_image_b64,
+                        "mimeType": "image/png",
+                        "superhero": superhero,
+                        "message": f"Imagen con {superhero} generada exitosamente con Replicate"
+                    }
+                else:
+                    logger.error(f"❌ Error al descargar imagen: {response.status_code}")
+                    return {
+                        "success": False,
+                        "error": f"Error al descargar imagen generada: {response.status_code}"
+                    }
+            else:
+                logger.error("❌ No se recibió URL de imagen en la respuesta")
+                return {
+                    "success": False,
+                    "error": "No se recibió imagen en la respuesta de Replicate"
+                }
+        else:
+            logger.error("❌ Output vacío de Replicate")
+            return {
+                "success": False,
+                "error": "Replicate no devolvió ningún resultado"
+            }
+    
+    except Exception as e:
+        logger.error(f"💥 ERROR: {type(e).__name__}")
+        logger.error(f"   Mensaje: {str(e)}")
+        logger.error("="*60)
+        return {
+            "success": False,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "message": "Error al generar la imagen con superhéroe usando Replicate"
+        }
+
+
 @app.get("/test-single")
 async def test_single(safety: str = "BLOCK_ONLY_HIGH"):
     """
@@ -413,8 +667,8 @@ async def test_single(safety: str = "BLOCK_ONLY_HIGH"):
         logger.info(f"⚙️  Person Generation: ALLOW_ALL")
         logger.info(f"🎯 Llamando a Vertex AI...")
         
-        # Llamar a la API
-        response = prediction_service_client.predict(
+        # Llamar a la API con retry automático
+        response = predict_with_retry(
             endpoint=endpoint,
             instances=instances,
             parameters=parameters
@@ -567,6 +821,124 @@ async def generar_lote_estatico():
             "error": str(e),
             "message": "Error al procesar el lote"
         }
+
+
+@app.post("/generar-lote-con-foto")
+async def generar_lote_con_foto(request: dict):
+    """
+    Endpoint para procesar 5 prendas en paralelo con una imagen capturada por el usuario.
+    
+    Args:
+        request: JSON con person_image_base64 (imagen de la persona en Base64)
+    
+    Returns:
+        JSON con lista de resultados de las 5 prendas procesadas
+    """
+    logger.info("="*60)
+    logger.info("🚀 PROCESAMIENTO EN LOTE CON FOTO - Iniciando...")
+    logger.info("="*60)
+    
+    try:
+        # Extraer la imagen de la persona del request
+        person_image_b64 = request.get("person_image_base64")
+        
+        if not person_image_b64:
+            logger.error("❌ No se proporcionó person_image_base64")
+            return {
+                "success": False,
+                "error": "Se requiere person_image_base64 en el cuerpo de la solicitud"
+            }
+        
+        logger.info(f"📸 Imagen de persona recibida (tamaño B64): {len(person_image_b64)}")
+        
+        # Definir rutas de las prendas
+        assets_dir = Path(__file__).parent / "assets"
+        garment_names = ["prenda_1.jpg", "prenda_2.jpg", "prenda_3.jpg", "prenda_4.jpg", "prenda_5.jpg"]
+        
+        # Verificar que existan las prendas
+        for garment_name in garment_names:
+            garment_path = assets_dir / garment_name
+            if not garment_path.exists():
+                logger.error(f"❌ No se encuentra: {garment_path}")
+                return {
+                    "success": False,
+                    "error": f"No se encuentra el archivo: {garment_name}"
+                }
+        
+        logger.info(f"✅ Todas las prendas encontradas")
+        
+        # Leer y codificar las 5 prendas
+        logger.info(f"📖 Leyendo 5 prendas...")
+        garments_b64 = []
+        for garment_name in garment_names:
+            garment_path = assets_dir / garment_name
+            with open(garment_path, 'rb') as f:
+                garment_bytes = f.read()
+            garment_b64 = base64.b64encode(garment_bytes).decode('utf-8')
+            garments_b64.append((garment_name, garment_b64))
+            logger.info(f"  ✓ {garment_name}: {len(garment_bytes)} bytes")
+        
+        # Procesar las 5 prendas EN PARALELO usando asyncio.gather + asyncio.to_thread
+        logger.info("⏳ Iniciando procesamiento paralelo de 5 prendas...")
+        logger.info("   (Esto tomará aproximadamente 30-60 segundos)")
+        
+        # Crear tareas para ejecutar en paralelo
+        tasks = [
+            asyncio.to_thread(
+                call_vto_individual,
+                person_image_b64,  # Usar la imagen capturada
+                garment_b64,
+                garment_name,
+                32  # base_steps = 32 para mayor velocidad
+            )
+            for garment_name, garment_b64 in garments_b64
+        ]
+        
+        # Ejecutar todas las llamadas en paralelo
+        resultados = await asyncio.gather(*tasks)
+        
+        # Contar éxitos
+        exitosos = sum(1 for r in resultados if r.get("success", False))
+        fallidos = len(resultados) - exitosos
+        
+        logger.info("="*60)
+        logger.info(f"🎉 PROCESAMIENTO COMPLETO")
+        logger.info(f"   ✅ Exitosos: {exitosos}")
+        logger.info(f"   ❌ Fallidos: {fallidos}")
+        logger.info("="*60)
+        
+        return {
+            "success": True,
+            "resultados": resultados,
+            "total": len(resultados),
+            "exitosos": exitosos,
+            "fallidos": fallidos,
+            "message": f"Procesadas {exitosos} de {len(resultados)} prendas exitosamente"
+        }
+        
+    except Exception as e:
+        logger.error(f"💥 ERROR GENERAL: {str(e)}")
+        logger.error("="*60)
+        return {
+            "success": False,
+            "error": str(e),
+            "message": "Error al procesar el lote"
+        }
+
+
+# ============================================
+# MONTAR ARCHIVOS ESTÁTICOS (al final para no interferir con rutas)
+# ============================================
+
+# Montar directorio de assets como archivos estáticos
+assets_path = Path(__file__).parent / "assets"
+if assets_path.exists():
+    app.mount("/backend/assets", StaticFiles(directory=str(assets_path)), name="assets")
+
+# Montar directorio frontend para servir archivos HTML
+front_path = Path(__file__).parent.parent / "front"
+if front_path.exists():
+    app.mount("/front", StaticFiles(directory=str(front_path)), name="frontend")
 
 
 if __name__ == "__main__":

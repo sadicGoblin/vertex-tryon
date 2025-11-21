@@ -1,6 +1,9 @@
 # Credenciales de Google Cloud
 *.json
 
+# Variables de entorno
+.env
+
 # Python
 __pycache__/
 *.py[cod]
